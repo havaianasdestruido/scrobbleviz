@@ -33,9 +33,9 @@
     cellW = window.innerWidth / columns;
     cellH = cellW;
     topPad = parseFloat(getComputedStyle(vizEl).marginTop) || 0;
-    for (const img of pool) {
-      img.style.width = cellW + 'px';
-      img.style.height = cellH + 'px';
+    for (const container of pool) {
+      container.style.width = cellW + 'px';
+      container.style.height = cellH + 'px';
     }
   }
 
@@ -54,55 +54,45 @@
     bottomSpacer.style.cssText = 'position:absolute;left:0;width:1px;';
 
     for (let i = 0; i < POOL_SIZE; i++) {
-      const img = new Image();
-      img.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;will-change:transform;';
-      img.dataset.slot = '-1';
-      vizEl.appendChild(img);
-      pool.push(img);
+      const container = document.createElement('div');
+      container.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;will-change:transform;overflow:hidden;background:#333;';
+      container.dataset.slot = '-1';
+      vizEl.appendChild(container);
+      pool.push(container);
       freeSlots.push(i);
     }
   }
 
-  function placeSlot(img, index) {
+  function placeSlot(container, index) {
     const r = rowOf(index);
     const c = index - r * columns;
-    img.style.transform = `translate(${c * cellW}px, ${r * cellH}px)`;
-    img.dataset.slot = String(index);
+    container.style.transform = `translate(${c * cellW}px, ${r * cellH}px)`;
+    container.dataset.slot = String(index);
   }
 
-  function bindImage(img, index) {
-    const url = `${ALBUM_IMG_BASE_URL}/${tracks[index].cover}`;
-    if (img.dataset.src !== url) {
-      img.dataset.src = url;
-      img.onload = null;
-      img.onerror = null;
-      img.onerror = () => {
-        const fallback = `${ALBUM_IMG_BASE_URL}${DEFAULT_IMG}`;
-        if (img.dataset.src !== fallback) {
-          img.dataset.src = fallback;
-          img.src = fallback;
-        }
-      };
-      img.src = url;
+  function bindImage(container, index) {
+    const cover = tracks[index].cover;
+    if (container.dataset.src !== cover) {
+      container.dataset.src = cover;
+      attachProgressiveImage(container, cover);
     }
-    placeSlot(img, index);
-    boundAt.set(index, img);
+    placeSlot(container, index);
+    boundAt.set(index, container);
   }
 
-  function releaseImage(img) {
-    const idx = parseInt(img.dataset.slot, 10);
+  function releaseImage(container) {
+    const idx = parseInt(container.dataset.slot, 10);
     if (idx >= 0) boundAt.delete(idx);
-    img.dataset.slot = '-1';
-    delete img.dataset.src;
-    img.src = '';
+    container.dataset.slot = '-1';
+    delete container.dataset.src;
   }
 
   function repositionAll() {
     topSpacer.style.height = topPad + 'px';
     bottomSpacer.style.height = totalHeight() + 'px';
-    for (const img of pool) {
-      const idx = parseInt(img.dataset.slot, 10);
-      if (idx >= 0) placeSlot(img, idx);
+    for (const container of pool) {
+      const idx = parseInt(container.dataset.slot, 10);
+      if (idx >= 0) placeSlot(container, idx);
     }
   }
 
@@ -127,10 +117,10 @@
     const want = new Set();
     for (let i = start; i < end; i++) want.add(i);
 
-    for (const [idx, img] of boundAt) {
+    for (const [idx, container] of boundAt) {
       if (!want.has(idx)) {
-        releaseImage(img);
-        freeSlots.push(pool.indexOf(img));
+        releaseImage(container);
+        freeSlots.push(pool.indexOf(container));
       }
     }
 
@@ -166,7 +156,7 @@
   }
 
   function resetBindings() {
-    for (const img of pool) releaseImage(img);
+    for (const container of pool) releaseImage(container);
     freeSlots.length = 0;
     for (let i = 0; i < pool.length; i++) freeSlots.push(i);
     boundAt.clear();
@@ -215,7 +205,7 @@
     updateImageHeight(ratio) {
       if (ratio && ratio > 0) {
         cellH = cellW * ratio;
-        for (const img of pool) img.style.height = cellH + 'px';
+        for (const container of pool) container.style.height = cellH + 'px';
         repositionAll();
         syncVisible();
       }
