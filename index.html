@@ -161,6 +161,50 @@
         z-index: 101;
       }
 
+      #toast {
+        position: fixed;
+        bottom: 60px;
+        left: 20px;
+        background: #1a1a1a;
+        color: white;
+        padding: 12px 16px;
+        border-radius: 4px;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        z-index: 200;
+        max-width: 400px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+      }
+
+      #toast.error span {
+        color: #ff6b6b;
+      }
+
+      #toast button {
+        background: #333;
+        border: none;
+        color: white;
+        padding: 6px 12px;
+        cursor: pointer;
+        font-family: 'Roboto Mono';
+        font-size: 12px;
+        border-radius: 3px;
+      }
+
+      #toast button:hover {
+        background: #555;
+      }
+
+      #toast-close {
+        margin-left: auto;
+        background: transparent !important;
+        font-size: 18px;
+        line-height: 1;
+        padding: 0 4px;
+      }
+
       @media (max-width: 768px) {
         nav {
           display: block;
