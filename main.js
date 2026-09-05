@@ -123,6 +123,11 @@ function getMemorySettingsHTML() {
   `;
 }
 
+window.applyMemorySettings = applyMemorySettings;
+window.clearOldTracksAndUpdate = clearOldTracksAndUpdate;
+window.compactCacheAndUpdate = compactCacheAndUpdate;
+window.toggleSettings = toggleSettings;
+
 function toggleSettings() {
   settingsOpen = !settingsOpen;
   const panel = document.getElementById('settings-panel');
@@ -265,6 +270,96 @@ window.addEventListener('scroll', async () => {
 
 window.addEventListener('load', () => inputEl.focus());
 
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+}
+
+function scrollToPercent(target) {
+  const clamped = Math.max(0, Math.min(1, target));
+  const h = document.documentElement;
+  const b = document.body;
+  const maxScroll = (h.scrollHeight || b.scrollHeight) - h.clientHeight;
+  window.scrollTo({ top: maxScroll * clamped, behavior: 'smooth' });
+}
+
+function toggleShortcutsModal(force) {
+  const modal = document.getElementById('shortcuts-modal');
+  if (!modal) return;
+  const willOpen = typeof force === 'boolean' ? force : !modal.classList.contains('open');
+  modal.classList.toggle('open', willOpen);
+}
+
+document.addEventListener('keydown', (ev) => {
+  const modal = document.getElementById('shortcuts-modal');
+  const modalOpen = modal && modal.classList.contains('open');
+
+  if (ev.key === 'Escape') {
+    if (modalOpen) {
+      ev.preventDefault();
+      toggleShortcutsModal(false);
+      return;
+    }
+    if (document.activeElement === inputEl) {
+      inputEl.value = '';
+      inputEl.blur();
+      return;
+    }
+    if (settingsOpen) {
+      toggleSettings();
+      return;
+    }
+    const toast = document.getElementById('toast');
+    if (toast) {
+      toast.remove();
+      return;
+    }
+  }
+
+  if (isTypingTarget(ev.target)) return;
+
+  if (ev.key === '/' || ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k')) {
+    ev.preventDefault();
+    inputEl.focus();
+    inputEl.select();
+    return;
+  }
+
+  if (ev.key === '?') {
+    ev.preventDefault();
+    toggleShortcutsModal();
+    return;
+  }
+
+  if (ev.key === 'r' || ev.key === 'R') {
+    if (state.username && !state.isFetching) {
+      ev.preventDefault();
+      loadTracksAndDisplay(1);
+    }
+    return;
+  }
+
+  if (ev.key === 'c' || ev.key === 'C') {
+    ev.preventDefault();
+    toggleSettings();
+    return;
+  }
+
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    if (state.tracks.length === 0) return;
+    ev.preventDefault();
+    const step = 0.1;
+    const current = getScrollPercent() || 0;
+    const next = ev.key === 'ArrowDown' ? current + step : current - step;
+    scrollToPercent(next);
+  }
+});
+
+document.getElementById('shortcuts-modal')?.addEventListener('click', (ev) => {
+  if (ev.target.id === 'shortcuts-modal') toggleShortcutsModal(false);
+});
+
 inputEl.addEventListener('keydown', async (ev) => {
   if (ev.keyCode == 13 && ev.target.value !== state.username) {
     resetData();
@@ -328,13 +423,14 @@ async function loadTracksAndDisplay(totalPages = 10) {
 }
 
 (async () => {
+  if (typeof flushPendingFetches === 'undefined') window.flushPendingFetches = () => {};
   flushPendingFetches();
   loadMemorySettings();
 
-  if (localStorage.getItem('version') !== '2') {
-    resetData();
+  if (localStorage.getItem('version') !== '3') {
+    await resetData();
     await loadTracksAndDisplay();
-    localStorage.setItem('version', '2');
+    localStorage.setItem('version', '3');
     return;
   }
 
