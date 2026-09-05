@@ -1,4 +1,4 @@
-import { set, getAll, getMeta, clearUser, migrateFromLocalStorage } from './cache.js';
+import { set, getAll, getMeta, clearUser, migrateFromLocalStorage, deleteByUsername, getCount, compactByInterval } from './cache.js';
 
 const state = {
   username: '',
@@ -53,6 +53,146 @@ const TRACKS_PER_BATCH = 100;
 const initalMessageHTML = `Welcome.<br /><br />I wanted to have the experience of looking back at old photos, but for music.<br />This visualizes up to 75k of your most recent Last.fm tracks.<br />I hope you enjoy.`;
 let newTracksToAdd = [];
 let hasReachedSavedTrack = false;
+let settingsOpen = false;
+
+function loadMemorySettings() {
+  const saved = localStorage.getItem(DEFAULT_MEMORY_SETTINGS_KEY);
+  if (saved) {
+    const parsed = JSON.parse(saved);
+    Object.assign(memorySettings, parsed);
+  }
+}
+
+function saveMemorySettings() {
+  localStorage.setItem(DEFAULT_MEMORY_SETTINGS_KEY, JSON.stringify(memorySettings));
+}
+
+function getMemoryUsage() {
+  const tracksCount = state.tracks.length;
+  const tracksSize = new Blob([JSON.stringify(state.tracks)]).size;
+  const totalSize = tracksSize;
+  return {
+    tracksCount,
+    sizeBytes: totalSize,
+    sizeFormatted: formatBytes(totalSize),
+  };
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+function getMemoryStatsHTML() {
+  const mem = getMemoryUsage();
+  const cleanupInfo = memorySettings.lastCleanup
+    ? `${moment(memorySettings.lastCleanup).format('MMM Do, HH:mm')}`
+    : 'Never';
+  return `<span class="memory-indicator" title="Tracks: ${mem.tracksCount.toLocaleString()}, Size: ${mem.sizeFormatted}, Last cleanup: ${cleanupInfo}">[${mem.tracksCount.toLocaleString()} | ${mem.sizeFormatted}]</span>`;
+}
+
+function getMemorySettingsHTML() {
+  const cleanupInfo = memorySettings.lastCleanup
+    ? `Last cleanup: ${moment(memorySettings.lastCleanup).format('MMM Do, HH:mm')}`
+    : 'Never cleaned up';
+
+  return `
+    <div class="settings-panel" id="settings-panel">
+      <h3>Memory Management</h3>
+      <div class="settings-stats">
+        <div>Tracks: <strong>${state.tracks.length.toLocaleString()}</strong></div>
+        <div>${cleanupInfo}</div>
+      </div>
+      <div class="settings-controls">
+        <label>
+          Auto-cleanup after (months):
+          <input type="number" id="cleanup-months" min="1" max="120" value="${memorySettings.autoCleanupMonths}" />
+        </label>
+        <label>
+          Compact interval (keep every Nth):
+          <input type="number" id="compact-interval" min="2" max="100" value="${memorySettings.compactInterval}" />
+        </label>
+        <div class="settings-actions">
+          <button onclick="applyMemorySettings()">Apply</button>
+          <button onclick="clearOldTracksAndUpdate()">Clear Old</button>
+          <button onclick="compactCacheAndUpdate()">Compact</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleSettings() {
+  settingsOpen = !settingsOpen;
+  const panel = document.getElementById('settings-panel');
+  if (!panel) {
+    const newPanel = document.createElement('div');
+    newPanel.innerHTML = getMemorySettingsHTML();
+    const container = document.getElementById('settings-container');
+    if (container) {
+      container.appendChild(newPanel.firstElementChild);
+    }
+  } else {
+    panel.style.display = settingsOpen ? '' : 'none';
+  }
+}
+
+function applyMemorySettings() {
+  const monthsInput = document.getElementById('cleanup-months');
+  const intervalInput = document.getElementById('compact-interval');
+  memorySettings.autoCleanupMonths = parseInt(monthsInput?.value, 10) || 6;
+  memorySettings.compactInterval = parseInt(intervalInput?.value, 10) || 10;
+  saveMemorySettings();
+  setStatus(`Settings saved. Auto-cleanup: ${memorySettings.autoCleanupMonths}mo, Compact: every ${memorySettings.compactInterval}th`);
+}
+
+async function clearOldTracksAndUpdate() {
+  const cutoffTime = moment().subtract(memorySettings.autoCleanupMonths, 'months').unix();
+  const originalCount = state.tracks.length;
+  const removed = await deleteByUsername(state.username, (track) => track.date < cutoffTime);
+  state.tracks = state.tracks.filter((track) => track.date >= cutoffTime);
+  memorySettings.lastCleanup = Date.now();
+  saveMemorySettings();
+  clearRender();
+  await displayImages();
+  updateTimestamp();
+  setStatus(`Cleared ${removed} old tracks. ${state.tracks.length.toLocaleString()} tracks remain.`);
+  scheduleIdleCleanup();
+}
+
+async function compactCacheAndUpdate() {
+  if (state.tracks.length <= memorySettings.compactInterval) {
+    setStatus('Not enough tracks to compact.');
+    return;
+  }
+  const removed = await compactByInterval(state.username, memorySettings.compactInterval);
+  state.tracks = await getAll(state.username);
+  clearRender();
+  await displayImages();
+  updateTimestamp();
+  setStatus(`Compacted, removed ${removed} tracks. ${state.tracks.length.toLocaleString()} tracks remain.`);
+}
+
+function scheduleIdleCleanup() {
+  if (typeof requestIdleCallback !== 'undefined') {
+    requestIdleCallback(() => performIdleCleanup(), { timeout: 5000 });
+  } else {
+    setTimeout(performIdleCleanup, 100);
+  }
+}
+
+async function performIdleCleanup() {
+  if (!state.username || state.tracks.length === 0) return;
+  const mem = getMemoryUsage();
+  if (mem.sizeBytes > 50 * 1024 * 1024) {
+    const removed = await compactByInterval(state.username, Math.max(memorySettings.compactInterval, 5));
+    if (removed > 0) {
+      state.tracks = await getAll(state.username);
+      console.log(`Idle cleanup: removed ${removed} tracks. Current: ${state.tracks.length}`);
+    }
+  }
+}
 
 async function loadFromCache() {
   state.username = localStorage.getItem('username') || '';
@@ -148,7 +288,8 @@ function updateTimestamp() {
   const oldestTrackTime = moment.unix(state.tracks[state.tracks.length - 1].date).format(dateFormat);
 
   if (mostRecentTrackTime && oldestTrackTime) {
-    setStatus(`Showing ${state.tracks.length} tracks from ${mostRecentTrackTime} to ${oldestTrackTime}`);
+    const memStats = state.username ? getMemoryStatsHTML() : '';
+    setStatus(`Showing ${state.tracks.length} tracks from ${mostRecentTrackTime} to ${oldestTrackTime} ${memStats}`);
     setTimestampVisible();
     setTimestamp(calculateTimestamp(state.tracks));
   }
@@ -188,6 +329,7 @@ async function loadTracksAndDisplay(totalPages = 10) {
 
 (async () => {
   flushPendingFetches();
+  loadMemorySettings();
 
   if (localStorage.getItem('version') !== '2') {
     resetData();
@@ -197,11 +339,12 @@ async function loadTracksAndDisplay(totalPages = 10) {
   }
 
   if (localStorage.getItem('username')) {
-    loadFromLocalStorage();
+    await loadFromCache();
 
     if (state.tracks.length > 0) {
       await displayImages();
       updateTimestamp();
+      scheduleIdleCleanup();
     } else {
       await loadTracksAndDisplay();
     }

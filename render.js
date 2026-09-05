@@ -20,7 +20,7 @@ function setTimestampVisible() {
 }
 
 function clearRender() {
-  document.getElementById('viz').innerHTML = '';
+  VirtualScroll.clear();
 }
 
 function getScrollPercent() {
@@ -31,25 +31,17 @@ function getScrollPercent() {
   return (h[st] || b[st]) / ((h[sh] || b[sh]) - h.clientHeight);
 }
 
-function createImage(path) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => {
-      img.src = `${ALBUM_IMG_BASE_URL}${DEFAULT_IMG}`;
-      resolve(img);
-    };
+let _scrollHandler = null;
 
-    img.src = path;
-  });
+function displayImages(newTracks) {
+  const isReload = !newTracks || newTracks === state.tracks;
+  if (isReload) {
+    VirtualScroll.setTracks(() => state.tracks, _scrollHandler);
+  } else {
+    VirtualScroll.appendTracks(newTracks, _scrollHandler);
+  }
 }
 
-async function displayImages(newTracks = state.tracks) {
-  const images = await Promise.all(newTracks.map((track) => `${ALBUM_IMG_BASE_URL}/${track.cover}`).map(createImage));
-
-  const div = document.getElementById('viz');
-
-  for (let i = 0; i < images.length; i++) {
-    div.appendChild(images[i]);
-  }
+function setScrollHandler(fn) {
+  _scrollHandler = fn;
 }
